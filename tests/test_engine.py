@@ -193,3 +193,41 @@ def test_double_submission():
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(request, range(2))) == [False, True]
     assert len(db.writes) == 1
+
+
+def test_crash_guard(tmp_path):
+    from taskbridge.guard import Guard
+
+    root = tmp_path / "state"
+    guard = Guard(root)
+    with pytest.raises(Stop, match="running"):
+        Guard(root)
+    db = Fake()
+    db.timeout = True
+    with pytest.raises(Stop, match="Unverified"):
+        Tasks(db, lambda _: True, guard=guard).write(create())
+    guard.file.close()
+    again = Guard(root)
+    db.timeout = False
+    with pytest.raises(Stop, match="paused"):
+        Tasks(db, lambda _: True, guard=again).write(create("other"))
+    assert all(p.stat().st_size == 0 for p in root.iterdir())
+    again.finish()
+    Tasks(db, lambda _: True, guard=again).write(create("other"))
+    again.check()
+    again.file.close()
+
+
+def test_recurrence_readback():
+    db = Fake()
+
+    def wrong(name, args):
+        result = db(name, args)
+        if name == "get_task":
+            result["recurrenceRule"] = {**result["recurrenceRule"], "countLimit": 5}
+        return result
+
+    item = create(scheduledDate="2031-02-02")
+    item.repeat = "daily"
+    with pytest.raises(Stop, match="Unverified"):
+        Tasks(wrong, lambda _: True).write(item)

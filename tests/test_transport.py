@@ -20,7 +20,7 @@ def test_stdio_demo():
             names = {t.name for t in (await session.list_tools()).tools}
             assert names == google.READS
             result = await session.call_tool("list_tasks", {"view": "overdue"})
-            assert result.structuredContent["untrusted_data"][0]["id"] == "demo"
+            assert result.structuredContent["untrusted_data"]["tasks"][0]["id"] == "demo"
             assert (await session.call_tool("delete_task", {})).isError
 
     asyncio.run(run())
@@ -192,3 +192,18 @@ def test_profile_mismatch(monkeypatch, tmp_path):
     monkeypatch.setattr(google, "keychain", lambda: store)
     with pytest.raises(Stop, match="same owner"):
         google.enroll(f, "b@example.invalid", True)
+
+
+def test_bound_cursor():
+    from taskbridge.server import paginate
+
+    rows = [{"id": str(i)} for i in range(111)]
+    first = paginate(rows, ["open"], None)
+    cursor = first["next_cursor"]
+    last = paginate(rows[::-1], ["open"], cursor)
+    assert last["next_cursor"] is None
+    assert len({t["id"] for t in first["tasks"] + last["tasks"]}) == 111
+    with pytest.raises(Stop):
+        paginate(rows, ["all"], cursor)
+    with pytest.raises(Stop):
+        paginate(rows[:-1], ["open"], cursor)

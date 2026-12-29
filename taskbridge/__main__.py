@@ -13,6 +13,7 @@ def main():
     parser = argparse.ArgumentParser(prog="python -m taskbridge")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("probe", help="Public metadata only")
+    commands.add_parser("reconcile", help="Clear a pending writer pause after manual verification")
     commands.add_parser("demo", help="Offline synthetic reader")
     for name in ("login", "forget", "serve", "check"):
         cmd = commands.add_parser(name)
@@ -32,6 +33,19 @@ def main():
         return
     if sys.platform != "darwin":
         raise Stop("Live adapter requires macOS Keychain.")
+    from .guard import Guard
+
+    if a.command == "reconcile":
+        guard = Guard()
+        if (
+            not sys.stdin.isatty()
+            or input("Verify the last operation in Google Tasks first. Type RECONCILED: ")
+            != "RECONCILED"
+        ):
+            raise Stop("Cancelled.")
+        guard.finish()
+        print("Writer pause cleared. No operation replayed.")
+        return
     if a.command in ("login", "forget"):
         if not sys.stdin.isatty():
             raise Stop("Use a private interactive terminal.")
@@ -49,16 +63,8 @@ def main():
     if a.command == "check":
         print("Verified account and read %d lists." % len(Tasks(google).lists()))
         return
-    if a.writer:
-        import fcntl
-        import os
-        import tempfile
-        from pathlib import Path
-
-        path = Path(tempfile.gettempdir()) / f"taskbridge-{os.getuid()}.lock"
-        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    server(Tasks(google, approve if a.writer else None, a.zone)).run()
+    guard = Guard() if a.writer else None
+    server(Tasks(google, approve if a.writer else None, a.zone, guard)).run()
 
 
 if __name__ == "__main__":

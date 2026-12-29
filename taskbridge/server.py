@@ -1,3 +1,5 @@
+import hashlib
+import json
 import subprocess
 from typing import Any, Literal
 
@@ -43,6 +45,28 @@ def safe(fn, *args):
         }
 
 
+def paginate(rows, filters, cursor):
+    rows = sorted(rows, key=lambda row: row["id"])
+    digest = hashlib.sha256(json.dumps([filters, rows], sort_keys=True).encode()).hexdigest()
+    start = 0
+    if cursor is not None:
+        pos, _, signature = cursor.partition(".")
+        if (
+            not pos.isdecimal()
+            or signature != digest
+            or not 0 < int(pos) < len(rows)
+            or int(pos) % 100
+        ):
+            raise Stop("Results or filters changed. Restart the review.")
+        start = int(pos)
+    end = start + 100
+    return {
+        "tasks": rows[start:end],
+        "total": len(rows),
+        "next_cursor": f"{end}.{digest}" if end < len(rows) else None,
+    }
+
+
 def server(tasks):
     app = FastMCP(
         "Taskbridge",
@@ -69,17 +93,16 @@ def server(tasks):
         starred: bool | None = None,
         days: int = 7,
         zone: str | None = None,
+        cursor: str | None = None,
     ) -> dict[str, Any]:
-        """Search titles and notes. Upcoming includes today. Set zone to an IANA name. Narrow if the result exceeds 100 items."""
+        """Search titles and notes. Upcoming includes today. Set zone to an IANA name. Repeat identical filters with next_cursor until null."""
 
         def run():
             screen([list_name, search, zone])
             if not 1 <= days <= 366:
                 raise Stop("Use 1 to 366 days.")
             rows = tasks.query(view, list_name, search, starred, days, zone=zone)
-            if len(rows) > 100:
-                raise Stop("More than 100 matches. Narrow the query by list or search.")
-            return rows
+            return paginate(rows, [view, list_name, search, starred, days, zone], cursor)
 
         return safe(run)
 

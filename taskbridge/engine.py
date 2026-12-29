@@ -140,7 +140,8 @@ def public(t, detail=False):
 
 
 class Tasks:
-    def __init__(self, call, approve=None, zone="America/Los_Angeles"):
+    def __init__(self, call, approve=None, zone="America/Los_Angeles", guard=None):
+        self.guard = guard
         ZoneInfo(zone)
         self.call, self.approve, self.zone = call, approve, zone
         self.lock = threading.Lock()
@@ -296,6 +297,8 @@ class Tasks:
         if not self.approve:
             raise Stop("Read only.")
         with self.lock:
+            if self.guard:
+                self.guard.check()
             if self.uncertain:
                 raise Stop(
                     "Writes paused. Reconcile previous attempt in Google Tasks before restart."
@@ -312,6 +315,8 @@ class Tasks:
                 raise Stop("Cancelled.")
             if self.prepare(op) != plan:
                 raise Stop("Changed during approval. No write.")
+            if self.guard:
+                self.guard.start()
             self.uncertain = True
             try:
                 result = self.call(tool, args)
@@ -339,9 +344,13 @@ class Tasks:
                     if actual.get(k, False if k in ("completed", "starred") else "") != v:
                         raise Stop()
                 if "recurrenceRule" in args:
-                    for k, v in args["recurrenceRule"].items():
-                        if actual.get("recurrenceRule", {}).get(k) != v:
-                            raise Stop()
+                    rule = {"interval": 1, **actual.get("recurrenceRule", {})}
+                    if rule != {"interval": 1, **args["recurrenceRule"]}:
+                        raise Stop()
+                if "assignmentInfo" in actual or actual.get("attachments", []) != old.get(
+                    "attachments", []
+                ):
+                    raise Stop()
                 if dest:
                     if sum(t["id"] == tid for t in self.scan(taskListId=dest, state="ALL")) != 1:
                         raise Stop()
@@ -350,6 +359,8 @@ class Tasks:
                     ):
                         raise Stop()
                 verified = public(actual, True)
+                if self.guard:
+                    self.guard.finish()
             except Exception:
                 raise Stop("Unverified write. Do not retry. Check Google Tasks manually.") from None
             self.uncertain = False
