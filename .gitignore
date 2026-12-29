@@ -1,0 +1,14 @@
+.*
+!.gitignore
+!.github/
+__pycache__/
+*.py[cod]
+*.json
+*.pem
+*.key
+*.log
+*.sqlite*
+*.db
+dist/
+build/
+*.egg-info/
