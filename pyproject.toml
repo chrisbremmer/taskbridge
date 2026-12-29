@@ -1,0 +1,24 @@
+[project]
+name = "taskbridge-local"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "mcp>=1.20,<2",
+  "google-auth-oauthlib>=1.2,<2",
+  "keyring>=25,<27",
+  "requests>=2.32,<3",
+  "tzdata",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.12"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
