@@ -10,6 +10,10 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 
 from .engine import Stop
 
+# Ignore ambient .netrc credentials, proxies and environment CA overrides.
+http = requests.Session()
+http.trust_env = False
+
 BASE = "https://tasksmcp.googleapis.com/mcp/v1self"
 TOKEN = "https://oauth2.googleapis.com/token"
 EMAIL = "https://www.googleapis.com/auth/userinfo.email"
@@ -29,7 +33,7 @@ def validate_scope(grant, write):
 
 
 def identity(token, expected, subject=None):
-    response = requests.get(
+    response = http.get(
         "https://openidconnect.googleapis.com/v1/userinfo",
         headers={"Authorization": "Bearer " + token},
         timeout=12,
@@ -73,9 +77,12 @@ def enroll(path, email, write):
     other = store.get_password(service(not write), "grant")
     if other and json.loads(other)["project"] == client["project_id"]:
         raise Stop("Use separate projects for reader and writer.")
+    if other and json.loads(other)["email"].casefold() != email.casefold():
+        raise Stop("Reader and writer must have the same owner.")
     flow = InstalledAppFlow.from_client_config(
         {"installed": client}, scopes=sorted(scopes(write)), autogenerate_code_verifier=True
     )
+    flow.oauth2session.trust_env = False
     cred = flow.run_local_server(
         host="127.0.0.1",
         port=0,
@@ -92,6 +99,8 @@ def enroll(path, email, write):
         write,
     )
     sub = identity(cred.token, email)
+    if other and json.loads(other)["sub"] != sub:
+        raise Stop("Google subject mismatch.")
     if not cred.refresh_token:
         raise Stop("Offline consent missing.")
     store.set_password(
@@ -130,7 +139,7 @@ class Session:
         if self.subject and saved["sub"] != self.subject:
             raise Stop("Profile changed. Restart.")
         form = {k: saved[k] for k in ("client_id", "client_secret", "refresh_token")}
-        response = requests.post(
+        response = http.post(
             TOKEN, data=dict(form, grant_type="refresh_token"), timeout=15, allow_redirects=False
         )
         if response.status_code != 200:
@@ -199,7 +208,7 @@ class Google:
                 "Accept": "application/json, text/event-stream",
             }
             try:
-                r = requests.post(
+                r = http.post(
                     BASE, json=body, headers=headers, timeout=(5, 20), allow_redirects=False
                 )
             except requests.RequestException:
@@ -208,7 +217,18 @@ class Google:
                     continue
                 raise Stop("Network error.") from None
             if r.status_code == 200:
-                return parse(r, rid)
+                data = parse(r, rid)
+                if name == "list_tasks":
+                    if set(data) - {"tasks", "nextPageToken"} or not isinstance(
+                        data.get("tasks", []), list
+                    ):
+                        raise Stop("Unknown task page format.")
+                    if not isinstance(data.get("nextPageToken", ""), str):
+                        raise Stop("Invalid cursor.")
+                    for row in data.get("tasks", []):
+                        if not isinstance(row, dict) or not row.get("id"):
+                            raise Stop("Missing task identity.")
+                return data
             if read and n == 0 and r.status_code == 401:
                 self.session.until = 0
                 continue
@@ -221,7 +241,7 @@ class Google:
 
 
 def probe():
-    r = requests.get(
+    r = http.get(
         "https://tasksmcp.googleapis.com/.well-known/oauth-protected-resource/mcp/v1self",
         timeout=10,
         allow_redirects=False,

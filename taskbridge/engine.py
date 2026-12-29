@@ -184,6 +184,7 @@ class Tasks:
         raise Stop("Incomplete scan. No conclusions.")
 
     def get(self, task_id):
+        screen(task_id)
         t = self.call("get_task", {"taskId": task_id})
         if t.get("deleted") or t.get("id") != task_id:
             raise Stop("Task unavailable.")
@@ -256,6 +257,7 @@ class Tasks:
         return patch
 
     def prepare(self, op):
+        screen(op.model_dump())
         if isinstance(op, Create):
             dest = self.resolve(op.list_name)
             patch = self.fields(op.fields, {}, op.repeat)
@@ -270,7 +272,7 @@ class Tasks:
         old = self.get(op.task_id)
         if old.get("lastModified") != op.expected_modified:
             raise Stop("Stale task. Read again.")
-        if old.get("assignmentInfo") or old.get("recurrenceRule"):
+        if "assignmentInfo" in old or "recurrenceRule" in old:
             raise Stop("Use Google UI for shared or recurring edits.")
         args = {"taskId": op.task_id}
         dest = None
@@ -322,7 +324,13 @@ class Tasks:
                     for k, v in old.items()
                     if k in Fields.model_fields or k in ("taskListId", "completed", "attachments")
                 }
+                for flag in ("starred", "completed"):
+                    expected.setdefault(flag, False)
+                for field in ("description", "scheduledDate", "scheduledTime", "deadlineDate"):
+                    expected.setdefault(field, "")
                 expected.update({k: v for k, v in args.items() if k in Fields.model_fields})
+                if "recurrenceRule" not in args and actual.get("recurrenceRule"):
+                    raise Stop()
                 if dest:
                     expected["taskListId"] = dest
                 if op.action in ("complete", "reopen"):

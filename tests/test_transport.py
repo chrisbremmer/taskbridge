@@ -82,7 +82,7 @@ def test_no_write_retry(monkeypatch):
         calls.append(kw["json"]["params"]["name"])
         return response({}, 503)
 
-    monkeypatch.setattr(google.requests, "post", post)
+    monkeypatch.setattr(google.http, "post", post)
     g = google.Google(SimpleNamespace(write=True, token=lambda: "fake"))
     for name in ["create_task", "delete_task", "update_task_list", "undelete_task"]:
         with pytest.raises(Stop):
@@ -120,9 +120,9 @@ def test_refresh(monkeypatch):
             return response({}, 401)
         return response({"id": kw["json"]["id"], "result": {"structuredContent": {"tasks": []}}})
 
-    monkeypatch.setattr(google.requests, "post", post)
+    monkeypatch.setattr(google.http, "post", post)
     monkeypatch.setattr(
-        google.requests,
+        google.http,
         "get",
         lambda *a, **k: response(dict(email_verified=True, email="user@example.invalid", sub="x")),
     )
@@ -134,7 +134,7 @@ def test_refresh(monkeypatch):
 
 def test_identity_and_scope(monkeypatch):
     monkeypatch.setattr(
-        google.requests,
+        google.http,
         "get",
         lambda *a, **k: response(dict(email_verified=True, email="user@example.invalid", sub="x")),
     )
@@ -158,3 +158,37 @@ def test_preview(monkeypatch):
     assert not approve("sample")
     with pytest.raises(Stop):
         approve("x" * 1601)
+
+
+def test_bad_page(monkeypatch):
+    def post(*args, **kw):
+        return response({"id": kw["json"]["id"], "result": {"structuredContent": {"items": []}}})
+
+    monkeypatch.setattr(google.http, "post", post)
+    with pytest.raises(Stop, match="page format"):
+        google.Google(SimpleNamespace(write=False, token=lambda: "fixture"))("list_tasks", {})
+
+
+def test_profile_mismatch(monkeypatch, tmp_path):
+    f = tmp_path / "sample"
+    f.write_text(
+        json.dumps(
+            {
+                "installed": {
+                    "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                    "token_uri": google.TOKEN,
+                    "project_id": "other",
+                }
+            }
+        )
+    )
+    store = SimpleNamespace(
+        get_password=lambda name, _: (
+            None
+            if name.endswith("writer")
+            else json.dumps(dict(project="a", email="a@example.invalid"))
+        )
+    )
+    monkeypatch.setattr(google, "keychain", lambda: store)
+    with pytest.raises(Stop, match="same owner"):
+        google.enroll(f, "b@example.invalid", True)

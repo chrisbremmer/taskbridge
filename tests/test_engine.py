@@ -150,3 +150,46 @@ def test_approval_race():
     with pytest.raises(Stop, match="Stale"):
         Tasks(db, interfere).write(change(row, "complete"))
     assert len(db.writes) == 1
+
+
+def test_readback_catches_unrequested_star():
+    db = Fake()
+
+    def surprise(name, args):
+        data = db(name, args)
+        if name == "create_task":
+            db.rows[data["id"]]["starred"] = True
+        return data
+
+    with pytest.raises(Stop, match="Unverified"):
+        Tasks(surprise, lambda _: True).write(create())
+
+
+@pytest.mark.parametrize(
+    "extra", [{"assignmentInfo": {}}, {"recurrenceRule": {"dailySchedule": {}}}]
+)
+def test_special_task(extra):
+    db = Fake()
+    tasks = Tasks(db, lambda _: True)
+    row = tasks.write(create())["task"]
+    db.rows[row["id"]].update(extra)
+    with pytest.raises(Stop, match="Google UI"):
+        tasks.write(change(row, "complete"))
+    assert len(db.writes) == 1
+
+
+def test_double_submission():
+    from concurrent.futures import ThreadPoolExecutor
+
+    db = Fake()
+    t = Tasks(db, lambda _: True)
+
+    def request(_):
+        try:
+            return t.write(create())["verified"]
+        except Stop:
+            return False
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(request, range(2))) == [False, True]
+    assert len(db.writes) == 1
